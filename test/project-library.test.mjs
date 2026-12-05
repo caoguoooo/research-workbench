@@ -48,9 +48,10 @@ test('private project albums upload both photo types, persist changes and back u
     server = spawn(process.execPath, ['server.mjs'], { cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'] });
     await Promise.race([once(server.stdout, 'data'), once(server, 'exit').then(([code]) => { throw Error(`server exit ${code}`); })]);
   }
-  function send(route, { method = 'GET', cookie, payload, bytes, headers = {} } = {}) {
+  function send(route, { method = 'GET', cookie, payload, bytes, headers = {}, redirect } = {}) {
     return fetch(`http://127.0.0.1:${port}${route}`, {
       method,
+      redirect,
       headers: {
         'X-Workbench-Request': '1', Origin: 'https://aerial.example',
         ...(cookie ? { Cookie: cookie } : {}),
@@ -80,6 +81,23 @@ test('private project albums upload both photo types, persist changes and back u
   const created = await send(endpoint, { method: 'POST', cookie: admin, payload: { name: '航拍项目' } });
   assert.equal(created.status, 201);
   const album = endpoint + '/' + (await created.json()).item.id;
+  const projectId = album.split('/').pop();
+  const vrPage = '/project-vr/' + projectId;
+  const signedOut = await send(vrPage, { redirect: 'manual' });
+  assert.equal(signedOut.status, 302);
+  assert.equal(signedOut.headers.get('location'), '/login');
+  assert.equal((await send(vrPage, { cookie: reader })).status, 403);
+  for (const cookie of [admin, reader]) {
+    const app = await send('/app', { cookie });
+    assert.equal(app.status, 200);
+    assert.doesNotMatch(await app.text(), /data-target="project"/);
+    const legacyProject = await send('/app?project=' + projectId, { cookie, redirect: 'manual' });
+    assert.equal(legacyProject.status, 302);
+    assert.equal(legacyProject.headers.get('location'), '/app');
+  }
+  const legacyViewer = await send(vrPage, { cookie: admin, redirect: 'manual' });
+  assert.equal(legacyViewer.status, 302);
+  assert.equal(legacyViewer.headers.get('location'), '/app');
 
   const flat = await sharp({ create: { width: 480, height: 320, channels: 3, background: '#143943' } }).png().toBuffer();
   const pano = await sharp({ create: { width: 5000, height: 2500, channels: 3, background: '#47683d' } }).jpeg().toBuffer();
@@ -131,7 +149,6 @@ test('private project albums upload both photo types, persist changes and back u
   assert.equal((await once(backup, 'exit'))[0], 0);
   const [backupFolder] = await readdir(backups);
   const location = path.join(backups, backupFolder);
-  const projectId = album.split('/').pop();
   assert.ok((await readFile(path.join(location, 'project-library.json'), 'utf8')).includes(panorama.id));
   assert.deepEqual(await readFile(path.join(location, 'project-files', projectId, panorama.id, 'original')), pano);
   await change(`${album}/aerial/${panorama.id}`, { action: 'remove' });
