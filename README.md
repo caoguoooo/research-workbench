@@ -1,4 +1,4 @@
-# guoooo_workspace · 1.1.3
+# guoooo_workspace · 1.1.4
 
 房地产研究资料工作台，支持本机运行及 Docker / 群晖部署。
 

@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupCompetitorsByCity, groupCompetitorsByDistrict } from '../competitor.js';
+import { groupCompetitorsByCity, groupCompetitorsByDistrict, orderCityGroups } from '../competitor.js';
+
+test('saved city order keeps new cities and works with a filtered directory', () => {
+  const records = [
+    { id: 'cd', city: '成都', name: '成都样本' },
+    { id: 'ks', city: '喀什市', name: '喀什样本' },
+    { id: 'xa', city: '西安', name: '西安样本' }
+  ];
+  const saved = ['已删除城市', '西安', '成都', '西安'];
+  assert.deepEqual(orderCityGroups(groupCompetitorsByCity(records), saved).map(group => group.city),
+    ['西安', '成都', '喀什']);
+  assert.deepEqual(orderCityGroups(groupCompetitorsByCity(records, '喀什'), saved).map(group => group.city),
+    ['喀什']);
+});
 
 test('竞品目录按城市分组，统一市后缀，未填城市排在最后', () => {
   const items = [

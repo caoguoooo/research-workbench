@@ -2,6 +2,7 @@ import { BASIC_INFO_FIELDS, inferredBasicInfo } from './project-details.js';
 import { initAmenities } from './amenities.js';
 
 const $ = id => document.getElementById(id);
+const CITY_ORDER_KEY = 'workbench-competitor-city-order';
 
 function element(tag, className = '', content = '') {
   const node = document.createElement(tag);
@@ -128,6 +129,24 @@ export function groupCompetitorsByCity(records, query = '') {
   });
 }
 
+export function orderCityGroups(groups, preferredOrder) {
+  const byCity = new Map(groups.map(group => [group.city, group]));
+  const ordered = [];
+  for (const city of preferredOrder) {
+    if (!byCity.has(city)) continue;
+    ordered.push(byCity.get(city));
+    byCity.delete(city);
+  }
+  return [...ordered, ...byCity.values()];
+}
+
+function savedCityOrder() {
+  try {
+    const value = JSON.parse(localStorage.getItem(CITY_ORDER_KEY) || '[]');
+    return Array.isArray(value) ? value.filter(city => typeof city === 'string') : [];
+  } catch { return []; }
+}
+
 // Keep the displayed detail within the current search results without changing selection.
 export function archiveSearchState(records, selectedId, query = '', filters = {}) {
   const groups = groupCompetitorsByCity(records, query).filter(group => !filters.city || group.city === filters.city)
@@ -214,6 +233,8 @@ export function initCompetitorArchive({ canEdit = true } = {}) {
   const researchForm = $('competitor-research-form');
   let editingResearch = null;
   let records = [];
+  let cityOrder = savedCityOrder();
+  let cityDrag = null;
   let listGeneration = 0;
   const details = createArchiveDetailLoader(async id => (await request(`/api/competitors/${encodeURIComponent(id)}`)).item);
   let selectedId = null;
@@ -249,23 +270,104 @@ export function initCompetitorArchive({ canEdit = true } = {}) {
     renderFilterOptions(); renderList(); renderDetail(); list.closest('.archive-sidebar').scrollTop = 0; search.focus();
   }
 
+  function moveCity(city, targetCity, after) {
+    if (city === targetCity) return;
+    const order = orderCityGroups(groupCompetitorsByCity(records), cityOrder).map(group => group.city);
+    const from = order.indexOf(city);
+    if (from < 0 || !order.includes(targetCity)) return;
+    order.splice(from, 1);
+    order.splice(order.indexOf(targetCity) + Number(after), 0, city);
+    cityOrder = order;
+    try { localStorage.setItem(CITY_ORDER_KEY, JSON.stringify(order)); } catch { /* Keep the in-page order. */ }
+    renderList();
+    const group = [...list.children].find(node => node.dataset.city === city);
+    group?.querySelector('.archive-city-drag')?.focus({ preventScroll: true });
+    group?.querySelector('summary')?.scrollIntoView({ block: 'nearest' });
+    setStatus(`${city}已移至第 ${order.indexOf(city) + 1} 位`);
+  }
+
+  function finishCityDrag(event, drop) {
+    if (!cityDrag || cityDrag.pointerId !== event.pointerId) return;
+    const { city, target, after } = cityDrag;
+    cityDrag = null;
+    list.classList.remove('is-city-reordering');
+    for (const group of list.children) group.classList.remove('is-city-dragged', 'is-city-drop-before', 'is-city-drop-after');
+    if (drop && target) moveCity(city, target.dataset.city, after);
+  }
+
+  function cityDragHandle(city, group) {
+    const handle = element('button', 'archive-city-drag', '⠿');
+    handle.type = 'button';
+    handle.title = '拖动排序，也可使用方向键';
+    handle.setAttribute('aria-label', `调整${city}排序，使用上或下方向键`);
+    handle.addEventListener('click', event => event.preventDefault());
+    handle.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      const down = event.key === 'ArrowDown';
+      const sibling = down ? group.nextElementSibling : group.previousElementSibling;
+      if (sibling?.dataset.city) moveCity(city, sibling.dataset.city, down);
+    });
+    handle.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0 || cityDrag) return;
+      cityDrag = { city, pointerId: event.pointerId, startY: event.clientY, active: false };
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove', event => {
+      if (!cityDrag || cityDrag.pointerId !== event.pointerId) return;
+      if (!cityDrag.active) {
+        if (Math.abs(event.clientY - cityDrag.startY) < 5) return;
+        cityDrag.active = true;
+        list.classList.add('is-city-reordering');
+        group.classList.add('is-city-dragged');
+      }
+      const sidebar = list.closest('.archive-sidebar');
+      const bounds = sidebar.getBoundingClientRect();
+      const candidates = [...list.children].filter(node => node !== group);
+      if (event.clientX < bounds.left - 16 || event.clientX > bounds.right + 16 ||
+          event.clientY < bounds.top - 16 || event.clientY > bounds.bottom + 16) {
+        cityDrag.target = null;
+      } else {
+        if (event.clientY > bounds.bottom - 28) sidebar.scrollTop += 16;
+        if (event.clientY < bounds.top + 28) sidebar.scrollTop -= 16;
+        const before = candidates.find(node => {
+          const rect = node.getBoundingClientRect();
+          return event.clientY < rect.top + rect.height / 2;
+        });
+        cityDrag.target = before || candidates.at(-1);
+        cityDrag.after = !before;
+      }
+      for (const node of candidates) {
+        node.classList.toggle('is-city-drop-before', node === cityDrag.target && !cityDrag.after);
+        node.classList.toggle('is-city-drop-after', node === cityDrag.target && cityDrag.after);
+      }
+    });
+    handle.addEventListener('pointerup', event => finishCityDrag(event, true));
+    handle.addEventListener('lostpointercapture', event => finishCityDrag(event, false));
+    return handle;
+  }
+
   function renderList() {
     const query = search.value.trim().toLocaleLowerCase();
     const { groups, count } = archiveSearchState(records, selectedId, query, filterValues());
+    const canReorder = !hasFilters() && groups.length > 1;
     const forceExpanded = hasFilters() && !directoryCollapsedByUser;
     $('competitor-reset-filters').disabled = !hasFilters() && !directoryCollapsedByUser;
     $('competitor-collapse-others').disabled = !collapseCityTarget() || groups.length < 2;
     $('competitor-count').textContent = `${groups.length} 个分类 · ${count} 个竞品${hasFilters() ? '符合筛选' : ''}`;
+    if (cityDrag) finishCityDrag(cityDrag, false);
     list.replaceChildren();
     if (!count) {
       list.append(element('p', 'archive-list-empty', hasFilters() ? '没有匹配的竞品' : '还没有竞品档案'));
       return;
     }
-    for (const group of groups) {
+    for (const group of orderCityGroups(groups, cityOrder)) {
       const cityGroup = element('details', 'archive-city-group');
+      cityGroup.dataset.city = group.city;
       cityGroup.open = forceExpanded || !collapsedCities.has(group.city);
       const heading = element('summary', 'archive-city-heading');
       heading.append(element('span', 'archive-city-name', group.city), element('span', 'archive-city-count', `${group.items.length}`));
+      if (canReorder) heading.append(cityDragHandle(group.city, cityGroup));
       const projects = element('div', 'archive-city-projects');
       cityGroup.append(heading, projects);
       cityGroup.addEventListener('toggle', () => {

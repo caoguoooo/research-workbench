@@ -280,6 +280,14 @@ html:has(body.app-page[data-theme="dark"]){--scrollbar-ink:rgba(202,205,215,.48)
 .archive-city-group[open]>.archive-city-heading::before{transform:rotate(90deg)}
 .archive-city-name{font-size:13px;font-weight:500}
 .archive-city-count{margin-left:auto;color:var(--muted);font-size:11px}
+.archive-city-drag{display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);font:inherit;font-size:18px;cursor:grab;touch-action:none}
+.archive-city-drag:hover,.archive-city-drag:focus-visible{color:var(--ink);background:var(--page)}
+.archive-list.is-city-reordering{display:flex;user-select:none}
+.is-city-reordering .archive-city-projects{display:none}
+.is-city-reordering .archive-city-drag{cursor:grabbing}
+.archive-city-group.is-city-dragged>.archive-city-heading{opacity:.45}
+.archive-city-group.is-city-drop-before>.archive-city-heading{box-shadow:inset 0 2px var(--ink)}
+.archive-city-group.is-city-drop-after>.archive-city-heading{box-shadow:inset 0 -2px var(--ink)}
 .archive-city-projects{display:flex;flex-direction:column;gap:5px;padding-left:7px;border-left:1px solid var(--line)}
 .archive-city-heading:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:4px}
 .archive-district-group{min-width:0}
